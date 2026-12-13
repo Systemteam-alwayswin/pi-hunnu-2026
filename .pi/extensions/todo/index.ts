@@ -1,13 +1,14 @@
 /**
- * Todo Extension —— T1：扩展框架与命令注册（骨架）
+ * Todo Extension —— 扩展入口：命令注册与参数解析
  *
  * 位置：.pi/extensions/todo/index.ts（项目级扩展，需在可信项目中才会加载）
  * 加载：pi 启动时自动发现；改动后在会话里执行 /reload 即可热重载
  *
- * 当前阶段只注册命令与参数解析，所有具体逻辑用占位提示代替：
- *   T2 负责 storage.ts（session 持久化）
- *   T3 负责 commands.ts（add / done / list / remove 的真实逻辑）
- *   T4 负责 context.ts / statusbar.ts（AI 上下文注入与状态栏）
+ * 模块分工：
+ *   T1 本文件：命令注册、参数解析、帮助文本
+ *   T2 storage.ts：session 持久化（Task 类型、saveTodoList / loadTodoList）
+ *   T3 commands.ts：add / done / list / remove 的具体逻辑
+ *   T4 context.ts / statusbar.ts：AI 上下文注入与状态栏
  *
  * 使用方式：
  *   /todo add 实现用户登录
@@ -18,6 +19,7 @@
 
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import { handleAdd, handleDone, handleList, handleRemove } from "./commands";
 
 /** 支持的子命令 */
 const SUB_COMMANDS = ["add", "done", "list", "remove", "help"] as const;
@@ -58,47 +60,6 @@ function updateStatus(ctx: ExtensionContext, done = 0, total = 0): void {
 	ctx.ui.setStatus("todo", total > 0 ? `todo ${done}/${total}` : "todo");
 }
 
-/** /todo add <描述> */
-async function handleAdd(rest: string, ctx: ExtensionCommandContext): Promise<void> {
-	if (!rest) {
-		ctx.ui.notify("用法：/todo add <任务描述>", "warning");
-		return;
-	}
-	// T3：创建任务、分配自增编号、写入 session
-	ctx.ui.notify(`[T1 骨架] 收到 add：${rest}（具体逻辑待 T3 实现）`, "info");
-}
-
-/** /todo done <编号> */
-async function handleDone(rest: string, ctx: ExtensionCommandContext): Promise<void> {
-	const id = Number(rest);
-	if (!Number.isInteger(id) || id <= 0) {
-		ctx.ui.notify("用法：/todo done <编号>，编号需为正整数", "warning");
-		return;
-	}
-	// T3：查找任务、置为 done、写回 session
-	ctx.ui.notify(`[T1 骨架] 收到 done：#${id}（具体逻辑待 T3 实现）`, "info");
-}
-
-/** /todo list */
-async function handleList(ctx: ExtensionCommandContext): Promise<void> {
-	// T3：从 T2 的 storage 读取任务并渲染成
-	//   [1] ⬜ 实现用户登录
-	//   [2] ✅ 创建数据库 schema
-	//   进度：1/2 tasks done
-	ctx.ui.notify("[T1 骨架] list 已注册（具体渲染待 T3 实现）", "info");
-}
-
-/** /todo remove <编号> */
-async function handleRemove(rest: string, ctx: ExtensionCommandContext): Promise<void> {
-	const id = Number(rest);
-	if (!Number.isInteger(id) || id <= 0) {
-		ctx.ui.notify("用法：/todo remove <编号>，编号需为正整数", "warning");
-		return;
-	}
-	// T3：删除任务并重新编号、写回 session
-	ctx.ui.notify(`[T1 骨架] 收到 remove：#${id}（具体逻辑待 T3 实现）`, "info");
-}
-
 export default function todoExtension(pi: ExtensionAPI): void {
 	pi.registerCommand("todo", {
 		description: "会话内多步骤任务清单：add / done / list / remove",
@@ -112,16 +73,16 @@ export default function todoExtension(pi: ExtensionAPI): void {
 
 			switch (sub) {
 				case "add":
-					await handleAdd(rest, ctx);
+					handleAdd(rest, pi, ctx);
 					return;
 				case "done":
-					await handleDone(rest, ctx);
+					handleDone(rest, pi, ctx);
 					return;
 				case "list":
-					await handleList(ctx);
+					handleList(ctx);
 					return;
 				case "remove":
-					await handleRemove(rest, ctx);
+					handleRemove(rest, pi, ctx);
 					return;
 				default:
 					ctx.ui.notify(HELP_TEXT, "info");
@@ -129,7 +90,7 @@ export default function todoExtension(pi: ExtensionAPI): void {
 		},
 	});
 
-	// 会话启动 / 恢复 / 重载时触发：T2 在这里从 session entry 恢复任务清单
+	// 会话启动 / 恢复 / 重载时触发：T4 在这里读取 storage 并刷新状态栏进度
 	pi.on("session_start", async (_event, ctx) => {
 		updateStatus(ctx);
 	});
