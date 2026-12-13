@@ -17,9 +17,17 @@
  *   /todo remove 1
  */
 
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+	BeforeAgentStartEventResult,
+	ExtensionAPI,
+	ExtensionCommandContext,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { handleAdd, handleDone, handleList, handleRemove } from "./commands";
+import { buildTodoContextBlock } from "./context";
+import { loadTodoList } from "./storage";
+import { refreshStatusFromEntries } from "./statusbar";
 
 /** 支持的子命令 */
 const SUB_COMMANDS = ["add", "done", "list", "remove", "help"] as const;
@@ -54,10 +62,12 @@ export function parseArgs(raw: string): { sub: SubCommand; rest: string } {
 	return { sub: "help", rest: trimmed };
 }
 
-/** 更新底部状态栏的任务进度（T4 会接入真实的 done/total） */
-function updateStatus(ctx: ExtensionContext, done = 0, total = 0): void {
-	if (!ctx.hasUI) return;
-	ctx.ui.setStatus("todo", total > 0 ? `todo ${done}/${total}` : "todo");
+/**
+ * 更新底部状态栏的任务进度（T4：从当前会话分支读取真实任务快照）。
+ * 命令执行后会立即写回会话，因此这里读到的就是最新进度。
+ */
+function updateStatus(ctx: ExtensionContext): void {
+	refreshStatusFromEntries(ctx, ctx.sessionManager.getBranch());
 }
 
 export default function todoExtension(pi: ExtensionAPI): void {
@@ -74,15 +84,18 @@ export default function todoExtension(pi: ExtensionAPI): void {
 			switch (sub) {
 				case "add":
 					handleAdd(rest, pi, ctx);
+					updateStatus(ctx);
 					return;
 				case "done":
 					handleDone(rest, pi, ctx);
+					updateStatus(ctx);
 					return;
 				case "list":
 					handleList(ctx);
 					return;
 				case "remove":
 					handleRemove(rest, pi, ctx);
+					updateStatus(ctx);
 					return;
 				default:
 					ctx.ui.notify(HELP_TEXT, "info");
@@ -90,8 +103,18 @@ export default function todoExtension(pi: ExtensionAPI): void {
 		},
 	});
 
-	// 会话启动 / 恢复 / 重载时触发：T4 在这里读取 storage 并刷新状态栏进度
+	// 会话启动 / 恢复 / 重载时触发：刷新状态栏进度（验收：会话恢复后进度正确）
+	// session_start 的 event.reason 包含 "resume" / "reload"，覆盖会话恢复场景。
 	pi.on("session_start", async (_event, ctx) => {
 		updateStatus(ctx);
+	});
+
+	// T4 核心：每次模型请求前，把当前任务清单注入 system prompt，
+	// 让 AI 看到待办与已完成项，从而在回复中参考它（验收条件 1-3）。
+	pi.on("before_agent_start", async (event, ctx): Promise<BeforeAgentStartEventResult | undefined> => {
+		const tasks = loadTodoList(ctx.sessionManager.getBranch());
+		const block = buildTodoContextBlock(tasks);
+		if (!block) return undefined;
+		return { systemPrompt: `${event.systemPrompt}\n\n${block}` };
 	});
 }
